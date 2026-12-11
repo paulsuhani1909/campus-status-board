@@ -7,6 +7,7 @@ import { createAdapter } from "@socket.io/redis-adapter";
 
 import { places, placeById, placeMeta, toLevel, validValue, valueRange } from "./places.js";
 import { createStore } from "./store.js";
+import { slotKey } from "./baseline.js";
 
 // ---- anonymous session tokens: `userId.signature` (HMAC-SHA256) ------------------------------
 export function signToken(userId, secret) {
@@ -29,6 +30,12 @@ const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 export async function createApp(config) {
   const instanceId = randomUUID().slice(0, 8);
 
+  try {
+    slotKey(Date.now(), config.timeZone);
+  } catch {
+    throw new Error(`Invalid CAMPUS_TZ "${config.timeZone}". Use an IANA name such as Asia/Kolkata or UTC.`);
+  }
+
   // One client for commands (also the adapter's "pub"), one for the adapter's "sub".
   const redis = createClient({ url: config.redisUrl });
   const sub = redis.duplicate();
@@ -36,7 +43,7 @@ export async function createApp(config) {
   sub.on("error", (e) => console.error("[redis:sub]", e.message));
   await Promise.all([redis.connect(), sub.connect()]);
 
-  const store = createStore(redis);
+  const store = createStore(redis, { timeZone: config.timeZone });
 
   const app = express();
   app.disable("x-powered-by");
@@ -159,6 +166,7 @@ export async function createApp(config) {
     }
     const statuses = await Promise.all(places.map(broadcastStatus));
     await Promise.all(statuses.map((st) => store.saveSnapshot(st)));
+    await Promise.all(statuses.map((st) => store.recordBaseline(st)));
     await Promise.all(places.map((p) => store.settlePending(p, Date.now(), config.settleAfterMs)));
     return true;
   }

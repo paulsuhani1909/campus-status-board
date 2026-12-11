@@ -1,7 +1,7 @@
 import { useState } from "react";
 import Face from "./Face.jsx";
 import Sparkline from "./Sparkline.jsx";
-import { LABELS, TREND, UNKNOWN_COLOR, levelColor, levelFromCount, mmss, timeAgo, verdictFor } from "./labels.js";
+import { LABELS, TREND, UNKNOWN_COLOR, VS_TEXT, levelColor, levelFromCount, mmss, timeAgo, verdictAtLevel, verdictFor } from "./labels.js";
 
 export default function PlaceCard({ place, status, history, now, cooldownUntil, onReport }) {
   const [open, setOpen] = useState(false);
@@ -50,6 +50,7 @@ export default function PlaceCard({ place, status, history, now, cooldownUntil, 
   const pipTotal = isCount ? place.capacity : 5;
   const pipsOn = isCount ? busyCount : rounded;
   const trend = isLive && status?.trend ? TREND[status.trend] : null;
+  const baseline = isLive ? status?.baseline : null;
 
   return (
     <article className={isLive ? "card" : "card card-dim"} style={{ "--level": color }} aria-labelledby={`h-${place.id}`}>
@@ -80,8 +81,10 @@ export default function PlaceCard({ place, status, history, now, cooldownUntil, 
                 <span aria-hidden="true">{trend.icon}</span> {trend.text}
               </span>
             )}
+            {baseline && <span className={`vs vs-${baseline.vs}`}>{VS_TEXT[baseline.vs]}</span>}
             <span className="note">{note}</span>
           </div>
+          {baseline && <p className="usual">Usually {verdictAtLevel(place, baseline.level)} around now</p>}
         </div>
       </div>
 

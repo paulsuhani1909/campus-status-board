@@ -29,6 +29,18 @@ export const levelColor = (level) => COLORS[clampLevel(level) - 1];
 /** Same conversion the server uses: all machines free = level 1, none free = level 5. */
 export const levelFromCount = (free, capacity) => 1 + 4 * (1 - free / capacity);
 
+/** Same wording as the headline, for any level (used for "usually ..."). */
+export function verdictAtLevel(place, level) {
+  if (place.capacity != null) return `${Math.round((place.capacity * (5 - level)) / 4)} of ${place.capacity} free`;
+  return levelLabel(place.type, level);
+}
+
+export const VS_TEXT = {
+  busier: "Busier than usual",
+  quieter: "Quieter than usual",
+  typical: "Typical for this time",
+};
+
 /** The big headline for a card: "Busy", "Lots of seats", "5 of 8 free" or "No data yet". */
 export function verdictFor(place, status) {
   if (status?.level == null) return "No data yet";

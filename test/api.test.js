@@ -39,6 +39,7 @@ describe("API + realtime (needs Redis)", { skip: !up && "Redis not reachable" },
     ...base,
     redisUrl: REDIS_URL,
     sessionSecret: "test-secret",
+    timeZone: "UTC",
     reportCooldownSec: 120,
     ipReportsPerWindow: 1000,
     sessionsPerIpPerHour: 1000,
@@ -163,6 +164,26 @@ describe("API + realtime (needs Redis)", { skip: !up && "Redis not reachable" },
     assert.ok(live.json.length >= 1);
     const empty = await api("/api/places/laundry-b/history");
     assert.equal(empty.json.length, 0);
+  });
+
+  test("baseline: today is compared with what is typical for this hour", async () => {
+    const { store } = srv;
+    const DAY = 24 * 60 * MIN;
+    const now = Date.now();
+    // Four earlier weeks, same weekday and hour (so the same slot), always a calm level 2.
+    for (let k = 1; k <= 4; k++) {
+      for (let i = 0; i < 20; i++) {
+        await store.recordBaseline({ placeId: "laundry-b", level: 2, state: "live" }, now - k * 7 * DAY + i * 1000);
+      }
+    }
+    // Right now it is busy.
+    for (const u of ["b1", "b2", "b3", "b4"]) await store.insertReport("laundry-b", u, 4, now);
+    const status = await store.getStatus(placeById.get("laundry-b"), now);
+    assert.equal(status.level, 4);
+    assert.equal(status.baseline.vs, "busier");
+    assert.ok(Math.abs(status.baseline.level - 2) < 0.01);
+    // ...but a place with no history of its own says nothing
+    assert.equal((await store.getStatus(placeById.get("canteen"))).baseline, null);
   });
 });
 

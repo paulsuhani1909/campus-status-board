@@ -10,6 +10,8 @@ export const config = {
   // network-level limits so minting new anonymous sessions doesn't bypass the cooldown
   ipReportsPerWindow: num(process.env.IP_REPORTS_PER_WINDOW, 20),
   sessionsPerIpPerHour: num(process.env.SESSIONS_PER_IP_PER_HOUR, 20),
+  // "typical for this hour" is computed in this timezone (IANA name), e.g. Asia/Kolkata
+  timeZone: process.env.CAMPUS_TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
   tickIntervalMs: num(process.env.TICK_MS, 30_000),
   // a report is judged against later consensus after this many minutes
   settleAfterMs: num(process.env.SETTLE_AFTER_MIN, 5) * 60_000,

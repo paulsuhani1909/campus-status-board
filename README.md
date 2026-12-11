@@ -14,6 +14,7 @@ The interesting part isn't the websockets, it's the data problem: reports go sta
 - **Live updates** over Socket.IO, fanned out across instances with the Redis adapter.
 - **Time decay:** every report loses half its influence after a per-place half-life (10 min for the canteen, 40 for laundry). Places with no fresh reports fade to "stale", then "no data".
 - **Trust layer:** outlier damping and a reporter reputation score (details below).
+- **"Typical for this time":** "Busier than usual" / "Quieter than usual", learned per weekday-or-weekend and hour.
 - **Trends and history:** "Getting busier / quieter" and a 2-hour sparkline, recorded by a background tick.
 - **Two kinds of places:** crowd levels (1–5) and machine counts ("5 of 8 free" for laundry).
 - **Abuse resistance:** signed anonymous sessions, per-user cooldown, per-network caps.
@@ -35,6 +36,7 @@ flowchart LR
 | `reports:{place}` | sorted set (score = timestamp) | raw reports, pruned after 6 half-lives |
 | `pending:{place}` | sorted set | reports waiting to be judged for reputation |
 | `history:{place}` | sorted set | 2h of snapshots for sparklines and trends |
+| `baseline:{place}` | hash | slot (`wd:10`, `we:14`, ...) → running mean, sample count, days seen |
 | `reputation` | hash | userId → reputation (0.3 – 2.0, default 1.0) |
 | `ratelimit:{user}:{place}` | string + TTL | one report per user per place per cooldown |
 | `ipcount:{ip}:{place}`, `sessions:ip:{ip}` | counters + TTL | network-level caps |
@@ -54,6 +56,12 @@ confidence = min(1, Σ weight / 3)               (≈ "three fresh reports = ful
 - **Reputation:** five minutes after a report, a tick compares it with what *other* people reported around the same time. Agreement earns +0.05, a clear contradiction costs −0.1, and the score is clamped to 0.3–2.0. It is slow to earn and quick to lose, and it needs at least two other reporters before judging anyone.
 - **Trade-off:** damping protects against trolls but slows down real, sudden changes: the first one or two people to report "packed" get damped until others confirm. Decay keeps this short-lived (a genuine shift wins once a few fresh reports agree; see `test/trust.test.js`).
 - **Machines:** laundry reports are "how many machines are free", converted to a 1–5 level so every rule above applies unchanged, then converted back to an estimate for display.
+
+## "Typical for this time"
+
+The tick folds every live level into a slot: **weekday or weekend × hour of day** in the campus timezone (`CAMPUS_TZ`), so 48 slots per place. Weekdays are pooled on purpose, because a Tuesday noon looks like a Thursday noon and the board learns in days, not weeks. Each slot keeps an exponentially forgotten running mean (`sum = sum×γ + level`, `n = n×γ + 1`, γ ≈ 1 − 1/2400, about a month of memory), so the baseline follows the semester instead of freezing.
+
+The label stays silent until a slot has at least 3 different days and about half an hour of samples; before that, "typical" would only be today compared with itself. A level more than 0.75 away from the slot's mean reads as busier or quieter. Only the tick leader writes baselines, so there is a single writer and no read-modify-write race.
 
 ## Anonymous identity and abuse limits
 
@@ -82,7 +90,7 @@ npm run web:dev                  # UI on http://localhost:5173
 
 Or build the UI and serve everything from one process: `npm run web:build && npm start`.
 
-Copy `.env.example` to `.env` to change settings. **Set `SESSION_SECRET` in any real deployment** (`openssl rand -hex 32`).
+Settings are environment variables (see `.env.example`), e.g. `CAMPUS_TZ=Asia/Kolkata npm run dev`. Docker Compose reads a `.env` file automatically; for local runs you can use Node's loader: `node --env-file=.env src/server.js`. Use the **same `CAMPUS_TZ` for the server and for `npm run seed`**, since "typical for this time" is stored per local hour. **Set `SESSION_SECRET` in any real deployment** (`openssl rand -hex 32`).
 
 ## API
 
@@ -124,7 +132,6 @@ test/           unit + integration tests
 ## Ideas for next
 
 - Replace anonymous sessions with campus SSO.
-- Per-place "typical for this hour" baselines (so "Busy" can mean "busier than usual").
 - Push notifications: "tell me when the canteen is quiet".
 - Move the place list into Redis/Postgres with an admin UI.
 

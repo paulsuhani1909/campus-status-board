@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { computeStatus } from "./decay.js";
 import { REP_DEFAULT, nextReputation, settleReport } from "./trust.js";
 import { freeEstimate, isCount } from "./places.js";
+import { compareToBaseline, dayKey, parseEntry, serialize, slotKey, updateBaseline } from "./baseline.js";
 
 const MIN = 60_000;
 const PRUNE_HALF_LIVES = 6; // after 6 half-lives a report weighs ~1.5%, so drop it
@@ -13,6 +14,7 @@ const REP_KEY = "reputation"; // hash: userId -> reputation
 const reportsKey = (placeId) => `reports:${placeId}`;
 const pendingKey = (placeId) => `pending:${placeId}`;
 const historyKey = (placeId) => `history:${placeId}`;
+const baselineKey = (placeId) => `baseline:${placeId}`; // hash: slot -> "sum:n:days:lastDay"
 const limitKey = (userId, placeId) => `ratelimit:${userId}:${placeId}`;
 
 // member format: `level:userId:uuid` (uuid keeps members unique); score = timestamp
@@ -21,7 +23,7 @@ const parse = (member, score) => {
   return { value: Number(level), userId, ts: score };
 };
 
-export function createStore(redis) {
+export function createStore(redis, { timeZone = "UTC" } = {}) {
   // ---- writes ------------------------------------------------------------------------------
 
   /** Claim the user's one-report-per-cooldown slot. */
@@ -126,7 +128,25 @@ export function createStore(redis) {
     const status = { placeId: place.id, ...computeStatus(reports, now, halfLifeMs), updatedAt: now };
     if (isCount(place) && status.level != null) status.freeEstimate = freeEstimate(place, status.level);
     status.trend = status.state === "live" ? await getTrend(place.id, status.level, now) : null;
+    status.baseline =
+      status.state === "live"
+        ? compareToBaseline(status.level, await getBaselineEntry(place.id, now))
+        : null;
     return status;
+  }
+
+  // ---- "typical for this time" baselines ---------------------------------------------------
+
+  async function getBaselineEntry(placeId, now) {
+    return parseEntry(await redis.hGet(baselineKey(placeId), slotKey(now, timeZone)));
+  }
+
+  /** Fold a live level into its (weekday|weekend, hour) slot. Only the tick leader writes. */
+  async function recordBaseline(status, now = Date.now()) {
+    if (status.level === null || status.state !== "live") return;
+    const prev = await getBaselineEntry(status.placeId, now);
+    const next = updateBaseline(prev, status.level, dayKey(now, timeZone));
+    await redis.hSet(baselineKey(status.placeId), slotKey(now, timeZone), serialize(next));
   }
 
   // ---- sparkline history -------------------------------------------------------------------
@@ -159,5 +179,7 @@ export function createStore(redis) {
     getStatus,
     saveSnapshot,
     getHistory,
+    recordBaseline,
+    getBaselineEntry,
   };
 }

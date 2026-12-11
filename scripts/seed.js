@@ -6,10 +6,11 @@ import { createClient } from "redis";
 import { config } from "../src/config.js";
 import { places, placeById, toLevel, isCount } from "../src/places.js";
 import { createStore } from "../src/store.js";
+import { serialize, slotKey } from "../src/baseline.js";
 
 const redis = createClient({ url: config.redisUrl });
 await redis.connect();
-const store = createStore(redis);
+const store = createStore(redis, { timeZone: config.timeZone });
 
 const MIN = 60_000;
 const now = Date.now();
@@ -29,6 +30,7 @@ const scenarios = {
 
 for (const p of places) await redis.del([`reports:${p.id}`, `pending:${p.id}`, `history:${p.id}`]);
 await redis.del("reputation");
+for (const p of places) await redis.del(`baseline:${p.id}`);
 
 let reports = 0;
 for (const [id, level] of Object.entries(scenarios)) {
@@ -57,11 +59,34 @@ await store.insertReport("library-1", "seed-troll", 5, now - 9 * MIN);
 await store.setReputation("seed-user-1", 1.4);
 await store.setReputation("seed-user-2", 1.2);
 
+// "Typical" levels for every (weekday|weekend, hour) slot, as if the board had run for weeks.
+const typical = {
+  canteen: (we, h) => 1.4 + (we ? 1.8 * bump(h, 13, 1.5) + 1.5 * bump(h, 19.5, 1.5) : 3 * bump(h, 12.5, 1.3) + 2.4 * bump(h, 19, 1.2)),
+  "library-1": (we, h) => (we ? 1.5 + 1.2 * bump(h, 14, 3) : 1.5 + 2.2 * bump(h, 15, 4)),
+  "library-2": (we, h) => (we ? 1.4 + 1.0 * bump(h, 14, 3) : 1.4 + 2.0 * bump(h, 15, 4)),
+  "laundry-a": (we, h) => (we ? 2 + 1.8 * bump(h, 11, 3) : 1.5 + 2 * bump(h, 20, 2.5)),
+  "laundry-b": (we, h) => (we ? 2 + 1.6 * bump(h, 11, 3) : 1.5 + 1.8 * bump(h, 20, 2.5)),
+};
+// For the demo, make the slot we are in right now tell a story: the canteen is usually
+// packed at this hour (so today looks quiet), Library 2 is usually calm (so today looks busy).
+const demoNow = { canteen: 3.9, "library-2": 2.2, "library-1": 2.4, "laundry-a": 3.1 };
+const nowSlot = slotKey(now, config.timeZone);
+for (const p of places) {
+  for (const kind of ["wd", "we"]) {
+    for (let h = 0; h < 24; h++) {
+      const slot = `${kind}:${String(h).padStart(2, "0")}`;
+      let mean = clamp(typical[p.id](kind === "we", h), 1, 5);
+      if (slot === nowSlot && demoNow[p.id] != null) mean = demoNow[p.id];
+      await redis.hSet(`baseline:${p.id}`, slot, serialize({ sum: mean * 1200, n: 1200, days: 6, lastDay: "seed" }));
+    }
+  }
+}
+
 // Replay the tick for the last two hours so sparklines and trends have data.
 for (let t = 0; t <= 120; t += 0.5) {
   const ts = now - (120 - t) * MIN;
   for (const p of places) await store.saveSnapshot(await store.getStatus(p, ts), ts);
 }
 
-console.log(`Seeded ${reports} reports, plus a troll, and 2h of history. Start the server and open the UI.`);
+console.log(`Seeded ${reports} reports, a troll, 2h of history and typical levels for every hour. Start the server and open the UI.`);
 await redis.quit();

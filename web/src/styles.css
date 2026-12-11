@@ -96,6 +96,8 @@ h2 { font-family: var(--display); font-weight: 800; font-size: 1.3rem; margin: 0
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
 .meta .note { margin: 0; }
 .trend { display: inline-flex; gap: 6px; align-items: center; background: var(--ink); color: #fff; border-radius: 999px; padding: 3px 11px; font-size: .8rem; font-weight: 800; }
+.vs { display: inline-flex; background: #fff; color: var(--ink); border: 2px solid var(--ink); border-radius: 999px; padding: 1px 10px; font-size: .8rem; font-weight: 800; }
+.usual { margin: 8px 0 0; font-size: .85rem; font-weight: 700; color: var(--ink-soft); }
 .pips-small .pip { width: 14px; height: 14px; border-width: 2.5px; }
 .pips-small { flex-wrap: wrap; gap: 6px; }
 
