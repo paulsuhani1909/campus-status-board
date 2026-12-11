@@ -32,7 +32,7 @@ export function computeStatus(
 
   const base = reports.map((r) => {
     const decay = weight(now - r.ts, halfLifeMs);
-    return { value: r.value, weight: decay * (r.rep ?? 1), fresh: decay >= FRESH_DECAY };
+    return { value: r.value, ts: r.ts, weight: decay * (r.rep ?? 1), fresh: decay >= FRESH_DECAY };
   });
   const { weights, outliers } = dampOutliers(base, damping);
 

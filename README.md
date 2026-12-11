@@ -46,9 +46,9 @@ level  = Σ(value × weight) / Σ(weight)          (1 = empty … 5 = packed)
 confidence = min(1, Σ weight / 3)               (≈ "three fresh reports = fully confident")
 ```
 
-- **Outlier damping:** with at least 3 reports and enough total weight to call it a consensus, a report more than 1 level away from the weighted median loses weight (`1/(1+excess)`, floored at 0.2). Only *fresh* reports are judged, so a place that is genuinely trending isn't full of "odd" reports.
+- **Outlier damping:** a report is compared with the weighted median of the reports made *around the same time* (±10 min). If it is more than 1 level away, it loses weight (`1/(1+excess)`, floored at 0.2), and it needs at least two neighbours to be judged at all. Comparing with neighbours instead of with everyone is deliberate: when a place genuinely goes from quiet to packed, old reports agree with their neighbours and new reports agree with theirs, so nobody honest gets flagged. Only fresh reports (within two half-lives) are judged.
 - **Reputation:** five minutes after a report, a tick compares it with what *other* people reported around the same time. Agreement earns +0.05, a clear contradiction costs −0.1, and the score is clamped to 0.3–2.0. It is slow to earn and quick to lose, and it needs at least two other reporters before judging anyone.
-- **Trade-off:** damping protects against trolls but slows down real, sudden changes: the first person to report "packed" gets damped until others confirm. Decay keeps this short-lived (a genuine shift wins once a few fresh reports agree; see `test/trust.test.js`).
+- **Trade-off:** damping protects against trolls but slows down real, sudden changes: the first one or two people to report "packed" get damped until others confirm. Decay keeps this short-lived (a genuine shift wins once a few fresh reports agree; see `test/trust.test.js`).
 - **Machines:** laundry reports are "how many machines are free", converted to a 1–5 level so every rule above applies unchanged, then converted back to an estimate for display.
 
 ## Anonymous identity and abuse limits

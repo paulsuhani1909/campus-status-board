@@ -31,25 +31,25 @@ export function outlierFactor(distance, { tolerance = 1, floor = 0.2 } = {}) {
 }
 
 /**
- * base: [{ value, weight, fresh? }]. Damping only kicks in once there is enough evidence
- * to call something a "consensus" (at least `minReports` reports and `minWeight` total weight).
+ * base: [{ value, weight, ts, fresh? }]. A report is an outlier when it contradicts the people who
+ * reported *around the same time* (within `windowMs`): its value is compared with the weighted
+ * median of those neighbours. Comparing with neighbours rather than with everyone matters: when a
+ * place genuinely changes (quiet -> packed), old reports agree with their own neighbours and new
+ * reports agree with theirs, so nobody honest is flagged. A report needs at least `minNeighbours`
+ * neighbours to be judged at all (no consensus, no outlier).
  * Reports marked `fresh: false` are old enough that time decay already discounts them; they are
- * never judged as outliers, otherwise a place that is genuinely trending would look like it is
- * full of "odd" reports. Returns { weights, outliers } in input order.
+ * never judged. Returns { weights, outliers } in input order.
  */
 export function dampOutliers(
   base,
-  { minReports = 3, minWeight = 1.5, tolerance = 1, floor = 0.2 } = {}
+  { minNeighbours = 2, windowMs = 10 * 60_000, tolerance = 1, floor = 0.2 } = {}
 ) {
-  const total = base.reduce((s, b) => s + b.weight, 0);
-  if (base.length < minReports || total < minWeight) {
-    return { weights: base.map((b) => b.weight), outliers: 0 };
-  }
-  const median = weightedMedian(base);
   let outliers = 0;
-  const weights = base.map((b) => {
+  const weights = base.map((b, i) => {
     if (b.fresh === false) return b.weight;
-    const dist = Math.abs(b.value - median);
+    const neighbours = base.filter((o, j) => j !== i && Math.abs(o.ts - b.ts) <= windowMs);
+    if (neighbours.length < minNeighbours) return b.weight;
+    const dist = Math.abs(b.value - weightedMedian(neighbours));
     if (dist > tolerance) outliers++;
     return b.weight * outlierFactor(dist, { tolerance, floor });
   });

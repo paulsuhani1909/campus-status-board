@@ -24,13 +24,13 @@ test("outlierFactor: no penalty within tolerance, then falls off with a floor", 
 test("a lone troll barely moves a well-reported place", () => {
   const honest = [2, 2, 2, 2].map((v) => fresh(v));
   const withTroll = computeStatus([...honest, fresh(5)], now, HL);
-  const undamped = computeStatus([...honest, fresh(5)], now, HL, { damping: { minReports: 99 } });
+  const undamped = computeStatus([...honest, fresh(5)], now, HL, { damping: { minNeighbours: 99 } });
   assert.equal(undamped.level, 2.6); // plain average would be fooled
   assert.ok(withTroll.level < 2.3, `expected < 2.3, got ${withTroll.level}`);
   assert.equal(withTroll.outliers, 1);
 });
 
-test("with too few reports there is no consensus, so nothing is damped", () => {
+test("with too few neighbours there is no consensus, so nothing is damped", () => {
   const s = computeStatus([fresh(2), fresh(5)], now, HL);
   assert.equal(s.outliers, 0);
   assert.equal(s.level, 3.5);
@@ -81,7 +81,7 @@ test("reputation moves slowly up, quickly down, and stays within bounds", () => 
 });
 
 test("dampOutliers keeps input order", () => {
-  const base = [2, 2, 2, 5].map((value) => ({ value, weight: 1 }));
+  const base = [2, 2, 2, 5].map((value) => ({ value, weight: 1, ts: now }));
   const { weights } = dampOutliers(base);
   assert.deepEqual(weights.slice(0, 3), [1, 1, 1]);
   assert.ok(weights[3] < 0.5);
@@ -94,4 +94,17 @@ test("old reports on a trending place are discounted by decay, not flagged as ou
   const s = computeStatus([...old, ...recent], now, HL);
   assert.equal(s.outliers, 0);
   assert.ok(s.level > 4, `expected > 4, got ${s.level}`);
+});
+
+test("a surge is not flagged: old reports agree with their neighbours, new ones with theirs", () => {
+  const before = [1, 2, 1].map((v) => ({ value: v, ts: now - 15 * MIN }));
+  const surge = [4, 5, 4, 5].map((v) => fresh(v));
+  const s = computeStatus([...before, ...surge], now, HL);
+  assert.equal(s.outliers, 0);
+});
+
+test("a troll in the middle of a surge is still caught by the people around them", () => {
+  const surge = [4, 5, 4, 5].map((v) => fresh(v));
+  const s = computeStatus([...surge, fresh(1)], now, HL);
+  assert.equal(s.outliers, 1);
 });

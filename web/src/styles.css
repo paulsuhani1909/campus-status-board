@@ -130,8 +130,11 @@ h2 { font-family: var(--display); font-weight: 800; font-size: 1.3rem; margin: 0
 
 .feedback { min-height: 1.4em; margin: 12px 0 0; font-size: .88rem; font-weight: 800; }
 
-.chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin-bottom: 32px; }
+.chips-wrap { margin-bottom: 32px; }
+.chips-label { font-family: var(--display); font-weight: 800; font-size: 1rem; margin: 0 0 12px; letter-spacing: 0; }
+.chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
 .chip {
+  position: relative;
   display: flex; align-items: center; gap: 12px; text-align: left;
   font: inherit; color: var(--ink);
   background: var(--chip);
@@ -141,11 +144,19 @@ h2 { font-family: var(--display); font-weight: 800; font-size: 1.3rem; margin: 0
   transition: transform .1s, box-shadow .1s;
 }
 .chip:hover { transform: translate(-1px, -1px); box-shadow: 6px 6px 0 var(--ink); }
-.chip[aria-pressed="true"] { transform: translate(5px, 5px); box-shadow: 0 0 0 var(--ink); }
+/* selected chip: a double ring and a check mark, so it can't be mistaken for a glitch */
+.chip[aria-pressed="true"] { box-shadow: 5px 5px 0 var(--ink), 0 0 0 4px #fff, 0 0 0 7px var(--ink); }
+.chip-check {
+  position: absolute; top: -10px; right: -10px;
+  width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--ink); color: #fff; font-size: .85rem; font-weight: 800;
+  border: 2px solid #fff;
+}
 .chip-all { justify-content: center; }
 .chip-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
 .chip-title { font-family: var(--display); font-weight: 800; font-size: 1.15rem; }
-.chip-sub { font-size: .8rem; font-weight: 700; color: var(--ink-soft); }
+.chip-sub { font-size: .82rem; font-weight: 700; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip-verdict { font-size: .95rem; font-weight: 800; }
 
 :focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
