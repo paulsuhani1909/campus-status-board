@@ -1,5 +1,9 @@
 # Campus Status Board
 
+[![CI](https://github.com/paulsuhani1909/campus-status-board/actions/workflows/ci.yml/badge.svg)](https://github.com/paulsuhani1909/campus-status-board/actions/workflows/ci.yml)
+
+![Campus Status Board](docs/screenshot.png)
+
 Real-time crowd levels for the canteen, library floors and laundry, built from **crowdsourced reports you can't fully trust**. Students report how busy a place is; the board shows a live, color-coded answer to "where should I go right now?".
 
 The interesting part isn't the websockets, it's the data problem: reports go stale, people disagree, and some people troll. So a place's status is never stored. It is *derived* on every read from recent reports, weighted by **how old they are, how reliable the reporter has been, and whether they agree with everyone else**.
