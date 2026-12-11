@@ -1,0 +1,129 @@
+# Campus Status Board
+
+Real-time crowd levels for the canteen, library floors and laundry, built from **crowdsourced reports you can't fully trust**. Students report how busy a place is; the board shows a live, color-coded answer to "where should I go right now?".
+
+The interesting part isn't the websockets, it's the data problem: reports go stale, people disagree, and some people troll. So a place's status is never stored. It is *derived* on every read from recent reports, weighted by **how old they are, how reliable the reporter has been, and whether they agree with everyone else**.
+
+## Features
+
+- **"Where should I go?" at the top:** the calmest place in each group (Eat / Study / Laundry), plus a list sorted calmest-first.
+- **Live updates** over Socket.IO, fanned out across instances with the Redis adapter.
+- **Time decay:** every report loses half its influence after a per-place half-life (10 min for the canteen, 40 for laundry). Places with no fresh reports fade to "stale", then "no data".
+- **Trust layer:** outlier damping and a reporter reputation score (details below).
+- **Trends and history:** "Getting busier / quieter" and a 2-hour sparkline, recorded by a background tick.
+- **Two kinds of places:** crowd levels (1–5) and machine counts ("5 of 8 free" for laundry).
+- **Abuse resistance:** signed anonymous sessions, per-user cooldown, per-network caps.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI[React UI<br/>Vite] -- REST: POST report --> A1[Node instance 1<br/>Express + Socket.IO]
+  UI <-- websocket --> A1
+  A1 <--> R[(Redis<br/>sorted sets, hashes,<br/>pub/sub adapter)]
+  A2[Node instance 2] <--> R
+  UI2[Other clients] <-- websocket --> A2
+  A1 -. tick leader lock .- R
+```
+
+| Redis key | Type | Purpose |
+|---|---|---|
+| `reports:{place}` | sorted set (score = timestamp) | raw reports, pruned after 6 half-lives |
+| `pending:{place}` | sorted set | reports waiting to be judged for reputation |
+| `history:{place}` | sorted set | 2h of snapshots for sparklines and trends |
+| `reputation` | hash | userId → reputation (0.3 – 2.0, default 1.0) |
+| `ratelimit:{user}:{place}` | string + TTL | one report per user per place per cooldown |
+| `ipcount:{ip}:{place}`, `sessions:ip:{ip}` | counters + TTL | network-level caps |
+| `tick:lock` | string + TTL | only one instance runs the background tick |
+
+## How a status is computed
+
+For each report in the window, its weight is:
+
+```
+weight = 0.5^(age / halfLife)  ×  reputation  ×  outlierFactor
+level  = Σ(value × weight) / Σ(weight)          (1 = empty … 5 = packed)
+confidence = min(1, Σ weight / 3)               (≈ "three fresh reports = fully confident")
+```
+
+- **Outlier damping:** with at least 3 reports and enough total weight to call it a consensus, a report more than 1 level away from the weighted median loses weight (`1/(1+excess)`, floored at 0.2). Only *fresh* reports are judged, so a place that is genuinely trending isn't full of "odd" reports.
+- **Reputation:** five minutes after a report, a tick compares it with what *other* people reported around the same time. Agreement earns +0.05, a clear contradiction costs −0.1, and the score is clamped to 0.3–2.0. It is slow to earn and quick to lose, and it needs at least two other reporters before judging anyone.
+- **Trade-off:** damping protects against trolls but slows down real, sudden changes: the first person to report "packed" gets damped until others confirm. Decay keeps this short-lived (a genuine shift wins once a few fresh reports agree; see `test/trust.test.js`).
+- **Machines:** laundry reports are "how many machines are free", converted to a 1–5 level so every rule above applies unchanged, then converted back to an estimate for display.
+
+## Anonymous identity and abuse limits
+
+There are no accounts. `POST /api/session` returns an HMAC-signed token (`userId.signature`); reports need it as a Bearer token. Minting free identities would defeat a per-user cooldown, so there are also per-IP limits on session creation and on reports per place. Set `TRUST_PROXY=true` behind a reverse proxy so those limits see the real client IP. This is a deliberate trade-off for a campus tool: it raises the cost of abuse without forcing a login. A production version would tie reports to campus SSO.
+
+## Run it
+
+**Everything in Docker:**
+
+```bash
+docker compose up --build        # app on http://localhost:3000
+docker compose exec app node scripts/seed.js   # optional: fill in two hours of demo data
+```
+
+Add `--profile scale` to start a second instance on :3001 and watch reports cross between instances.
+
+**Local development** (needs Node 20+ and Docker for Redis):
+
+```bash
+docker compose up -d redis
+npm install && npm run web:install
+npm run seed                     # optional demo data (includes a troll to watch get damped)
+npm run dev                      # API + Socket.IO on :3000
+npm run web:dev                  # UI on http://localhost:5173
+```
+
+Or build the UI and serve everything from one process: `npm run web:build && npm start`.
+
+Copy `.env.example` to `.env` to change settings. **Set `SESSION_SECRET` in any real deployment** (`openssl rand -hex 32`).
+
+## API
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/api/session` | returns `{ userId, token }` |
+| `GET` | `/api/places` | places with their current derived status |
+| `GET` | `/api/places/:id/history` | last 2h of snapshots |
+| `POST` | `/api/places/:id/reports` | `Authorization: Bearer <token>`, body `{ "value": n }` (1–5, or 0–capacity free machines) |
+| `GET` | `/healthz` | liveness |
+
+Socket.IO: emit `subscribe` with place ids, receive `status` events (an initial snapshot, then every change and every tick).
+
+## Tests
+
+```bash
+npm test
+```
+
+- Unit tests: decay math, outlier damping, reputation, settlement rules.
+- Integration tests against a real Redis (DB 15, skipped automatically if Redis isn't running): sessions, validation, cooldown, IP caps, machine conversion, websocket snapshots and live updates, the full troll → damped → reputation-penalized flow.
+
+CI runs both on Node 20 and 22 (`.github/workflows/ci.yml`).
+
+## Project layout
+
+```
+src/
+  app.js        Express + Socket.IO + tick, as a createApp() factory (testable)
+  store.js      all Redis access
+  decay.js      time-decay status computation (pure)
+  trust.js      outlier damping + reputation rules (pure)
+  places.js     place list, value validation and conversions
+scripts/seed.js demo data
+web/            React UI (Vite)
+test/           unit + integration tests
+```
+
+## Ideas for next
+
+- Replace anonymous sessions with campus SSO.
+- Per-place "typical for this hour" baselines (so "Busy" can mean "busier than usual").
+- Push notifications: "tell me when the canteen is quiet".
+- Move the place list into Redis/Postgres with an admin UI.
+
+## License
+
+MIT

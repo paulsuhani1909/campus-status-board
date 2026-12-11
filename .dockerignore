@@ -1,0 +1,9 @@
+node_modules
+web/node_modules
+web/dist
+.git
+.github
+.env
+dump.rdb
+test
+*.log

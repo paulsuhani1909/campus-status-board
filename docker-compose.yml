@@ -1,0 +1,35 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      REDIS_URL: redis://redis:6379
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-in-real-deployments}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # Second instance to demo the Redis adapter:  docker compose --profile scale up --build
+  # A report posted to :3001 shows up live for people connected to :3000, and vice versa.
+  app2:
+    build: .
+    profiles: ["scale"]
+    ports:
+      - "3001:3000"
+    environment:
+      REDIS_URL: redis://redis:6379
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-in-real-deployments}
+    depends_on:
+      redis:
+        condition: service_healthy
