@@ -5,7 +5,9 @@ import { Server } from "socket.io";
 import { createClient } from "redis";
 import { createAdapter } from "@socket.io/redis-adapter";
 
-import { places, placeById, placeMeta, toLevel, validValue, valueRange } from "./places.js";
+import { placeMeta, toLevel, validValue, valueRange } from "./places.js";
+import { createPlacesRepo } from "./placesRepo.js";
+import { mountAdmin } from "./admin.js";
 import { createStore } from "./store.js";
 import { slotKey } from "./baseline.js";
 
@@ -44,6 +46,8 @@ export async function createApp(config) {
   await Promise.all([redis.connect(), sub.connect()]);
 
   const store = createStore(redis, { timeZone: config.timeZone });
+  const repo = createPlacesRepo(redis);
+  await repo.seedDefaults(); // first boot only
 
   const app = express();
   app.disable("x-powered-by");
@@ -84,19 +88,18 @@ export async function createApp(config) {
   }));
 
   app.get("/api/places", wrap(async (_req, res) => {
-    res.json(
-      await Promise.all(places.map(async (p) => ({ ...placeMeta(p), status: await store.getStatus(p) })))
-    );
+    const places = await repo.list();
+    res.json(await Promise.all(places.map(async (p) => ({ ...placeMeta(p), status: await store.getStatus(p) }))));
   }));
 
   app.get("/api/places/:id/history", wrap(async (req, res) => {
-    const place = placeById.get(req.params.id);
+    const place = await repo.get(req.params.id);
     if (!place) return res.status(404).json({ error: "unknown place" });
     res.json(await store.getHistory(place.id));
   }));
 
   app.post("/api/places/:id/reports", wrap(async (req, res) => {
-    const place = placeById.get(req.params.id);
+    const place = await repo.get(req.params.id);
     if (!place) return res.status(404).json({ error: "unknown place" });
 
     const token = (req.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
@@ -131,6 +134,8 @@ export async function createApp(config) {
     res.status(201).json({ status, cooldownSec: config.reportCooldownSec });
   }));
 
+  mountAdmin(app, { config, redis, repo, io, wrap });
+
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
     console.error("[error]", err);
@@ -141,7 +146,8 @@ export async function createApp(config) {
   io.on("connection", (socket) => {
     socket.on("subscribe", async (ids) => {
       try {
-        const wanted = (Array.isArray(ids) ? ids : []).map((id) => placeById.get(id)).filter(Boolean);
+        const found = await Promise.all((Array.isArray(ids) ? ids : []).map((id) => repo.get(String(id))));
+        const wanted = found.filter(Boolean);
         for (const place of wanted) {
           socket.join(room(place.id));
           socket.emit("status", await store.getStatus(place)); // initial snapshot
@@ -164,6 +170,7 @@ export async function createApp(config) {
       });
       if (!got) return false;
     }
+    const places = await repo.list();
     const statuses = await Promise.all(places.map(broadcastStatus));
     await Promise.all(statuses.map((st) => store.saveSnapshot(st)));
     await Promise.all(statuses.map((st) => store.recordBaseline(st)));
@@ -185,5 +192,5 @@ export async function createApp(config) {
     await Promise.allSettled([redis.quit(), sub.quit()]);
   }
 
-  return { app, httpServer, io, store, redis, instanceId, runTick, start, close };
+  return { app, httpServer, io, store, repo, redis, instanceId, runTick, start, close };
 }

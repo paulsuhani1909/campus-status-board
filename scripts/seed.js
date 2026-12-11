@@ -4,13 +4,15 @@
 // Safe to re-run: it clears the keys it owns first.
 import { createClient } from "redis";
 import { config } from "../src/config.js";
-import { places, placeById, toLevel, isCount } from "../src/places.js";
+import { DEFAULT_PLACES as places, defaultById as placeById, toLevel, isCount } from "../src/places.js";
+import { createPlacesRepo } from "../src/placesRepo.js";
 import { createStore } from "../src/store.js";
 import { serialize, slotKey } from "../src/baseline.js";
 
 const redis = createClient({ url: config.redisUrl });
 await redis.connect();
 const store = createStore(redis, { timeZone: config.timeZone });
+await createPlacesRepo(redis).resetToDefaults(); // the demo expects the five default places
 
 const MIN = 60_000;
 const now = Date.now();

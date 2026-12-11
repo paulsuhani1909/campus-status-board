@@ -16,6 +16,7 @@ The interesting part isn't the websockets, it's the data problem: reports go sta
 - **Trust layer:** outlier damping and a reporter reputation score (details below).
 - **"Typical for this time":** "Busier than usual" / "Quieter than usual", learned per weekday-or-weekend and hour.
 - **Trends and history:** "Getting busier / quieter" and a 2-hour sparkline, recorded by a background tick.
+- **Managed from the browser:** places live in Redis and are added, edited and removed on an admin page (`#/admin`); open boards update live.
 - **Two kinds of places:** crowd levels (1–5) and machine counts ("5 of 8 free" for laundry).
 - **Abuse resistance:** signed anonymous sessions, per-user cooldown, per-network caps.
 
@@ -33,6 +34,7 @@ flowchart LR
 
 | Redis key | Type | Purpose |
 |---|---|---|
+| `places` | hash | id → place definition (name, type, group, half-life, capacity) |
 | `reports:{place}` | sorted set (score = timestamp) | raw reports, pruned after 6 half-lives |
 | `pending:{place}` | sorted set | reports waiting to be judged for reputation |
 | `history:{place}` | sorted set | 2h of snapshots for sparklines and trends |
@@ -62,6 +64,21 @@ confidence = min(1, Σ weight / 3)               (≈ "three fresh reports = ful
 The tick folds every live level into a slot: **weekday or weekend × hour of day** in the campus timezone (`CAMPUS_TZ`), so 48 slots per place. Weekdays are pooled on purpose, because a Tuesday noon looks like a Thursday noon and the board learns in days, not weeks. Each slot keeps an exponentially forgotten running mean (`sum = sum×γ + level`, `n = n×γ + 1`, γ ≈ 1 − 1/2400, about a month of memory), so the baseline follows the semester instead of freezing.
 
 The label stays silent until a slot has at least 3 different days and about half an hour of samples; before that, "typical" would only be today compared with itself. A level more than 0.75 away from the slot's mean reads as busier or quieter. Only the tick leader writes baselines, so there is a single writer and no read-modify-write race.
+
+## Managing places
+
+Places are stored in Redis, not in code. A brand-new deployment is seeded once with five defaults; after that the list is yours (a deleted default stays deleted across restarts). Every instance reads the list from Redis, so an edit made through one is visible to all.
+
+The admin page is at `/#/admin`. It is **switched off unless `ADMIN_TOKEN` is set**:
+
+```bash
+ADMIN_TOKEN=pick-a-long-secret npm run dev      # then open http://localhost:5173/#/admin
+```
+
+- The token is compared in constant time, and 20 wrong guesses lock an IP out for 10 minutes.
+- Place ids are fixed once created (they key all stored data). Deleting a place also deletes its reports, history and baseline.
+- Adding, editing or deleting emits a `places-changed` Socket.IO event, so boards that are already open reload their list without a refresh.
+- A place is either a **crowd-level** place (users pick 1–5) or a **machine** place (set a capacity and users say how many are free).
 
 ## Anonymous identity and abuse limits
 
@@ -101,8 +118,9 @@ Settings are environment variables (see `.env.example`), e.g. `CAMPUS_TZ=Asia/Ko
 | `GET` | `/api/places/:id/history` | last 2h of snapshots |
 | `POST` | `/api/places/:id/reports` | `Authorization: Bearer <token>`, body `{ "value": n }` (1–5, or 0–capacity free machines) |
 | `GET` | `/healthz` | liveness |
+| `GET` `POST` `PUT` `DELETE` | `/api/admin/places[/:id]` | manage places; `Authorization: Bearer <ADMIN_TOKEN>`, disabled if unset |
 
-Socket.IO: emit `subscribe` with place ids, receive `status` events (an initial snapshot, then every change and every tick).
+Socket.IO: emit `subscribe` with place ids, receive `status` events (an initial snapshot, then every change and every tick). The server emits `places-changed` to everyone when the place list is edited.
 
 ## Tests
 
@@ -123,7 +141,10 @@ src/
   store.js      all Redis access
   decay.js      time-decay status computation (pure)
   trust.js      outlier damping + reputation rules (pure)
-  places.js     place list, value validation and conversions
+  places.js     place validation, defaults, value conversions (pure)
+  placesRepo.js place list in Redis (seed, create, update, delete)
+  admin.js      /api/admin routes behind ADMIN_TOKEN
+  baseline.js   "typical for this time" slots (pure)
 scripts/seed.js demo data
 web/            React UI (Vite)
 test/           unit + integration tests
@@ -133,7 +154,6 @@ test/           unit + integration tests
 
 - Replace anonymous sessions with campus SSO.
 - Push notifications: "tell me when the canteen is quiet".
-- Move the place list into Redis/Postgres with an admin UI.
 
 ## License
 

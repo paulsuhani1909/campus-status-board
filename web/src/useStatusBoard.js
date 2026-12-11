@@ -46,15 +46,24 @@ export function useStatusBoard() {
     let socket;
     let timer;
     let cancelled = false;
+    let ids = [];
+
+    // Loads the place list, their statuses and history. Also runs again whenever an admin
+    // adds, edits or removes a place ("places-changed"), so open boards update without a refresh.
+    async function loadAll() {
+      const list = await (await fetch("/api/places")).json();
+      if (cancelled) return;
+      ids = list.map((p) => p.id);
+      setPlaces(list.map(({ status, ...meta }) => meta));
+      setStatuses(Object.fromEntries(list.map((p) => [p.id, p.status])));
+      loadHistory(ids);
+      if (socket?.connected) socket.emit("subscribe", ids);
+    }
 
     (async () => {
       try {
-        const list = await (await fetch("/api/places")).json();
+        await loadAll();
         if (cancelled) return;
-        const ids = list.map((p) => p.id);
-        setPlaces(list.map(({ status, ...meta }) => meta));
-        setStatuses(Object.fromEntries(list.map((p) => [p.id, p.status])));
-        loadHistory(ids);
         timer = setInterval(() => loadHistory(ids), HISTORY_REFRESH_MS);
 
         socket = io();
@@ -64,6 +73,7 @@ export function useStatusBoard() {
         });
         socket.on("disconnect", () => setConnected(false));
         socket.on("status", (s) => setStatuses((prev) => ({ ...prev, [s.placeId]: s })));
+        socket.on("places-changed", () => loadAll().catch(() => {}));
       } catch {
         if (!cancelled) setLoadError("Can't reach the server. Is it running on port 3000?");
       }

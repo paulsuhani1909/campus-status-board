@@ -16,6 +16,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379
       SESSION_SECRET: ${SESSION_SECRET:-change-me-in-real-deployments}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
     depends_on:
       redis:
         condition: service_healthy
@@ -30,6 +31,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379
       SESSION_SECRET: ${SESSION_SECRET:-change-me-in-real-deployments}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
     depends_on:
       redis:
         condition: service_healthy

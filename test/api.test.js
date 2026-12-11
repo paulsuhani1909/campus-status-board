@@ -4,7 +4,7 @@ import { createClient } from "redis";
 import { io as connect } from "socket.io-client";
 import { createApp, signToken, verifyToken } from "../src/app.js";
 import { config as base } from "../src/config.js";
-import { placeById } from "../src/places.js";
+import { defaultById as placeById } from "../src/places.js";
 
 // Integration tests need a real Redis. They use DB 15 and skip when Redis isn't reachable.
 const REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6379/15";
@@ -39,6 +39,7 @@ describe("API + realtime (needs Redis)", { skip: !up && "Redis not reachable" },
     ...base,
     redisUrl: REDIS_URL,
     sessionSecret: "test-secret",
+    adminToken: "test-admin-token",
     timeZone: "UTC",
     reportCooldownSec: 120,
     ipReportsPerWindow: 1000,
@@ -55,13 +56,14 @@ describe("API + realtime (needs Redis)", { skip: !up && "Redis not reachable" },
       },
       body: body ? JSON.stringify(body) : undefined,
     });
-    return { status: res.status, headers: res.headers, json: await res.json() };
+    return { status: res.status, headers: res.headers, json: res.status === 204 ? null : await res.json() };
   }
   const newToken = async () => (await api("/api/session", { method: "POST" })).json.token;
 
   before(async () => {
     srv = await createApp(cfg);
     await srv.redis.flushDb();
+    await srv.repo.seedDefaults(); // flushing wiped the places seeded at startup
     port = await srv.start(0);
     url = `http://127.0.0.1:${port}`;
   });
@@ -185,12 +187,108 @@ describe("API + realtime (needs Redis)", { skip: !up && "Redis not reachable" },
     // ...but a place with no history of its own says nothing
     assert.equal((await store.getStatus(placeById.get("canteen"))).baseline, null);
   });
+
+  // ---- admin API (runs last: it creates and deletes places) -------------------------------
+  const admin = (path, { method = "GET", token = "test-admin-token", body } = {}) =>
+    api("/api/admin" + path, { method, token, body });
+
+  test("admin: wrong or missing token is rejected", async () => {
+    assert.equal((await api("/api/admin/places")).status, 401);
+    assert.equal((await admin("/places", { token: "nope" })).status, 401);
+    assert.equal((await admin("/places")).status, 200);
+  });
+
+  test("admin: create a place, see it on the board, report to it", async () => {
+    const events = [];
+    const sock = connect(url, { transports: ["websocket"] });
+    sock.on("places-changed", () => events.push(1));
+    await new Promise((r) => sock.on("connect", r));
+
+    const made = await admin("/places", {
+      method: "POST",
+      body: { id: "gym", name: "Campus Gym", type: "canteen", group: "eat", halfLifeMin: 15, capacity: null },
+    });
+    assert.equal(made.status, 201);
+    await waitFor(() => events.length >= 1); // open boards are told to reload
+
+    const list = (await api("/api/places")).json;
+    const gym = list.find((p) => p.id === "gym");
+    assert.equal(gym.name, "Campus Gym");
+    assert.equal(gym.status.state, "unknown");
+
+    const t = await newToken();
+    const r = await api("/api/places/gym/reports", { method: "POST", token: t, body: { value: 2 } });
+    assert.equal(r.status, 201);
+    sock.close();
+  });
+
+  test("admin: validation errors and duplicate ids", async () => {
+    const bad = await admin("/places", { method: "POST", body: { id: "Bad ID", name: "", type: "x", group: "y", halfLifeMin: 0 } });
+    assert.equal(bad.status, 400);
+    assert.deepEqual(Object.keys(bad.json.errors).sort(), ["group", "halfLifeMin", "id", "name", "type"]);
+    const dup = await admin("/places", {
+      method: "POST",
+      body: { id: "canteen", name: "Again", type: "canteen", group: "eat", halfLifeMin: 10 },
+    });
+    assert.equal(dup.status, 409);
+  });
+
+  test("admin: edit a place; the id cannot change", async () => {
+    const r = await admin("/places/gym", {
+      method: "PUT",
+      body: { id: "other", name: "Fitness Centre", type: "canteen", group: "eat", halfLifeMin: 20, capacity: 10 },
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.id, "gym");
+    const gym = (await api("/api/places")).json.find((p) => p.id === "gym");
+    assert.equal(gym.name, "Fitness Centre");
+    assert.equal(gym.capacity, 10);
+    const valid = { name: "Nope", type: "canteen", group: "eat", halfLifeMin: 10, capacity: null };
+    assert.equal((await admin("/places/nope", { method: "PUT", body: valid })).status, 404);
+  });
+
+  test("admin: deleting a place removes its data too", async () => {
+    await srv.runTick({ force: true }); // writes history for gym
+    assert.equal((await admin("/places/gym", { method: "DELETE" })).status, 204);
+    assert.equal((await api("/api/places/gym/history")).status, 404);
+    const t = await newToken();
+    assert.equal((await api("/api/places/gym/reports", { method: "POST", token: t, body: { value: 1 } })).status, 404);
+    assert.equal(await srv.redis.exists("reports:gym"), 0);
+    assert.equal((await admin("/places/gym", { method: "DELETE" })).status, 404);
+    assert.ok((await api("/api/places")).json.some((p) => p.id === "canteen")); // others untouched
+  });
+});
+
+describe("places storage (needs Redis)", { skip: !up && "Redis not reachable" }, () => {
+  test("admin API is off unless ADMIN_TOKEN is set", async () => {
+    const srv = await createApp({ ...base, redisUrl: REDIS_URL, sessionSecret: "k", adminToken: "", tickIntervalMs: 3_600_000 });
+    const port = await srv.start(0);
+    const r = await fetch(`http://127.0.0.1:${port}/api/admin/places`, { headers: { authorization: "Bearer anything" } });
+    assert.equal(r.status, 503);
+    await srv.close();
+  });
+
+  test("defaults are seeded once: a deleted default stays deleted after a restart", async () => {
+    const a = await createApp({ ...base, redisUrl: REDIS_URL, sessionSecret: "k", tickIntervalMs: 3_600_000 });
+    await a.redis.flushDb();
+    await a.repo.seedDefaults();
+    assert.equal((await a.repo.list()).length, 5);
+    await a.repo.remove("laundry-b");
+    await a.close();
+    const b = await createApp({ ...base, redisUrl: REDIS_URL, sessionSecret: "k", tickIntervalMs: 3_600_000 });
+    const ids = (await b.repo.list()).map((p) => p.id);
+    assert.equal(ids.length, 4);
+    assert.ok(!ids.includes("laundry-b"));
+    await b.redis.flushDb();
+    await b.close();
+  });
 });
 
 describe("network limits (needs Redis)", { skip: !up && "Redis not reachable" }, () => {
   test("IP cap rejects ballot-stuffing with fresh sessions and frees the user's slot", async () => {
     const srv = await createApp({ ...base, redisUrl: REDIS_URL, sessionSecret: "k", ipReportsPerWindow: 2, tickIntervalMs: 3_600_000 });
     await srv.redis.flushDb();
+    await srv.repo.seedDefaults();
     const port = await srv.start(0);
     const post = async (userId) =>
       fetch(`http://127.0.0.1:${port}/api/places/canteen/reports`, {

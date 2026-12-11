@@ -5,6 +5,8 @@ export const config = {
   redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
   // Signs anonymous session tokens. MUST be set in production.
   sessionSecret: process.env.SESSION_SECRET ?? "dev-only-secret-change-me",
+  // Enables the admin API (/api/admin/*). Leave unset to keep it switched off.
+  adminToken: process.env.ADMIN_TOKEN ?? "",
   // one report per user per place every N seconds
   reportCooldownSec: num(process.env.REPORT_COOLDOWN_SEC, 120),
   // network-level limits so minting new anonymous sessions doesn't bypass the cooldown

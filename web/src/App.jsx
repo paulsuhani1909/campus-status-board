@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import Admin from "./Admin.jsx";
 import GroupChips from "./GroupChips.jsx";
 import PlaceCard from "./PlaceCard.jsx";
 import { GROUPS } from "./labels.js";
@@ -29,7 +30,7 @@ const byCalm = (statuses) => (a, b) => {
   return rank(sa) - rank(sb) || (sa?.level ?? 99) - (sb?.level ?? 99);
 };
 
-export default function App() {
+function Board() {
   const { places, statuses, history, connected, loadError, report } = useStatusBoard();
   const now = useNow(1000);
   const [cooldowns, setCooldowns] = useState(loadCooldowns);
@@ -83,6 +84,8 @@ export default function App() {
 
       {places.length > 0 && <GroupChips best={best} filter={filter} onFilter={setFilter} />}
 
+      {places.length === 0 && !loadError && <p className="lede">No places yet. Add some from the admin page.</p>}
+
       <div className="grid">
         {visible.map((p) => (
           <PlaceCard
@@ -96,6 +99,21 @@ export default function App() {
           />
         ))}
       </div>
+
+      <footer className="foot">
+        <a href="#/admin">Manage places</a>
+      </footer>
     </main>
   );
+}
+
+// Tiny hash router: #/admin shows the admin page, anything else the board.
+export default function App() {
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const onChange = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", onChange);
+    return () => window.removeEventListener("hashchange", onChange);
+  }, []);
+  return hash.startsWith("#/admin") ? <Admin /> : <Board />;
 }
